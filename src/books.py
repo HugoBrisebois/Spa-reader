@@ -4,6 +4,7 @@ import requests
 from PIL import Image, ImageTk
 
 class bookData:
+    last_raw_image = None
     @staticmethod
     def clean_book_title(raw_filename: str) -> str:
         # remove file extensions if present (e.g., .epub, .pdf)
@@ -75,6 +76,7 @@ class bookData:
                 # read bytes into a stream and open with Pillow
                 image_stream = io.BytesIO(response.content)
                 pil_image = Image.open(image_stream)
+                bookData.last_raw_image = pil_image.copy()
 
                 # resize the cover to fit neatly inside the UI
                 pil_image = pil_image.resize((width, height), Image.Resampling.LANCZOS)

@@ -5,6 +5,7 @@ import tkinter.font as tkfont
 from books import bookData
 from kindle import kindle
 from sqlite import db_helper
+from PIL import Image, ImageTk
 
 COLORS = {
     "bg": "#121316",
@@ -123,12 +124,16 @@ class GUI:
         cover_label.pack(expand=True, fill=BOTH, padx=6, pady=6)
 
     @staticmethod
-    def refresh_display(db_path: str, mainFrame, bookTitleLabel, quoteLabel):
+    def refresh_display(db_path: str, mainFrame, bookTitleLabel, quotetext):
         raw_title, quote = db_helper.fetch_active_book_and_quote(db_path)
         clean_title = bookData.clean_book_title(raw_title)
 
         bookTitleLabel.config(text=clean_title)
-        quoteLabel.config(text=quote)
+        quotetext.config(state="normal")
+        quotetext.delete("1.0", END)
+        quotetext.insert("1.0", quote)
+        quotetext.config(state="disabled")
+
 
         if clean_title != GUI._last_rendered_title:
             GUI._last_rendered_title = clean_title
@@ -200,15 +205,19 @@ class GUI:
         quoteCard.columnconfigure(0, weight=1)
         quoteCard.rowconfigure(0, weight=1)
 
-        quoteLabel = ttk.Label(
+        quotetext = Text(
             quoteCard,
-            text="",
-            wraplength=460,
-            justify=LEFT,
-            anchor="nw",
-            style="Quote.TLabel",
+            wrap="word",
+            bg=COLORS["card"],
+            fg=COLORS["text"],
+            font=font["quote"],
+            bd=0,
+            highlightthickness=0,
+            relief="flat",
+            state="disabled",
+            cursor="arrow",
         )
-        quoteLabel.grid(column=0, row=0, sticky=(N,W,E,S))
+        quotetext.grid(column=0, row=0, sticky=(N,W,E,S))
 
         # bottom row (styled import button)
         file_btn = ttk.Button(
@@ -216,24 +225,43 @@ class GUI:
             text="Import My Clippings",
             style="Accent.TButton",
             cursor="hand2",
-            command=lambda: GUI.open_fileDialog(db_path, coverFrame, bookTitleLabel, quoteLabel),
+            command=lambda: GUI.open_fileDialog(db_path, coverFrame, bookTitleLabel, quotetext),
         )
         file_btn.grid(column=1, row=2, sticky=(W,S), pady=(8, 0))
 
         # proportional multi-font scaling on window resize
+        last_cover_w = [140]
+
         def on_resize(event):
             if event.widget is root:
                 scale = event.width / 800.0
-                font["title"].configure(size=max(12, min(28, int(18 * scale))))
-                font["clock"].configure(size=max(12, min(26, int(16 * scale))))
-                font["quote"].configure(size=max(10, min(22, int(13 * scale))))
-                font["ui"].configure(size=max(9, min(16, int(10 * scale))))
-                quoteLabel.config(wraplength=max(220, event.width - 280))
+
+                # Keep title & clock big, keep quote text smaller and capped at 14pt
+                font["title"].configure(size=max(12, min(26, int(18 * scale))))
+                font["clock"].configure(size=max(12, min(24, int(16 * scale))))
+                font["quote"].configure(size=max(9, min(14, int(10 * scale))))
+                font["ui"].configure(size=max(9, min(15, int(10 * scale))))
+
+                # Resize the cover card and image proportionally (2:3 book ratio)
+                new_w = max(120, min(280, int(event.width * 0.18)))
+                new_h = int(new_w * 1.5)
+                coverFrame.config(width=new_w + 12, height=new_h + 12)
+
+                if (
+                    bookData.last_raw_image is not None
+                    and  GUI._cover_label is not None
+                    and abs(new_w - last_cover_w[0]) >= 4
+                ):
+                    last_cover_w[0] = new_w
+                    resized = bookData.last_raw_image.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                    GUI._cover_image = ImageTk.PhotoImage(resized)
+                    GUI._cover_label.config(image=GUI._cover_image)
+
 
         root.bind("<Configure>", on_resize)
 
-        GUI.refresh_display(db_path, coverFrame, bookTitleLabel, quoteLabel)
+        GUI.refresh_display(db_path, coverFrame, bookTitleLabel, quotetext)
         GUI.update_time(timeLabel)
-        GUI.poll_database(db_path, root, coverFrame, bookTitleLabel, quoteLabel)
+        GUI.poll_database(db_path, root, coverFrame, bookTitleLabel, quotetext)
 
         root.mainloop()
