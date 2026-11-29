@@ -1,8 +1,6 @@
+import logging
 import re
-import time
 from pathlib import Path
-from sqlite import db_helper
-
 
 class kindle:
     META_PATTERN = re.compile(
@@ -38,20 +36,3 @@ class kindle:
                 print(f"Skipped unrecognized format: {meta_line}")
 
         return clippings
-
-    @staticmethod
-    def watch_kindle_paths(db: str, watch_paths: list[str], interval: int = 5):
-        last_mtimes: dict[str, float] = {}
-
-        while True:
-            for raw_path in watch_paths:
-                p = Path(raw_path)
-                if p.is_file():
-                    mtime = p.stat().st_mtime
-                    if last_mtimes.get(str(p)) != mtime:
-                        print(f"DEBUG: Detected updated Kindle file at {p}")
-                        clippings = kindle.parse_kindle_clippings(str(p))
-                        added = db_helper.import_kindle_batch(db, clippings)
-                        print(f"DEBUG: Auto-imported {added} new highlights")
-                        last_mtimes[str(p)] = mtime
-            time.sleep(interval)

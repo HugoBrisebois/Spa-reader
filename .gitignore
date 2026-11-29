@@ -6,5 +6,6 @@ __pycache__
 books.db-shm
 books.db-wal
 dist/
-data/
+src/data/
 dropzone/
+src/data/books.db
