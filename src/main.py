@@ -14,7 +14,7 @@ def run_background_service(db_path: str):
     kindle_paths = [
         f"/media/{user}/Kindle/documents/My Clippings.txt",
         f"/run/media/{user}/Kindle/documents/My Clippings.txt",
-        "dropzone/My Clippings",
+        "dropzone/My Clippings.txt",
     ]
 
     last_mtimes: dict[str, float] = {}
@@ -46,4 +46,4 @@ if __name__ == "__main__":
         bg_thread.start()
 
         from UI import GUI
-        GUI.UI(db_path=resolved_db, fullscreen=os.getenv("SPA_FULSCREEN", "0") == "1")
+        GUI.UI(db_path=resolved_db, fullscreen=os.getenv("SPA_FULLSCREEN", "0") == "1")
