@@ -1,11 +1,14 @@
 from datetime import datetime
+import logging
 from tkinter import *
 from tkinter import ttk, filedialog
 import tkinter.font as tkfont
+from PIL import Image, ImageTk
 from books import bookData
 from kindle import kindle
 from sqlite import db_helper
-from PIL import Image, ImageTk
+
+logger = logging.getLogger(__name__)
 
 COLORS = {
     "bg": "#121316",
@@ -14,7 +17,7 @@ COLORS = {
     "text": "#F4F1EA",
     "muted": "#8E93A4",
     "accent": "#D9822B",
-    "accent_hover": "#e8963E",
+    "accent_hover": "#E8963E",
 }
 
 
@@ -22,55 +25,33 @@ class GUI:
     _cover_image: object | None = None
     _cover_label: ttk.Label | None = None
     _last_rendered_title: str = ""
+    _current_cover_size: tuple[int, int] = (140, 210)
+    _quote_offset: int = 0
+    _total_quotes: int = 0
 
     @staticmethod
     def setup_styles(root: Tk) -> dict[str, tkfont.Font]:
-
-        fonts = tkfont
-
         root.configure(bg=COLORS["bg"])
 
         style = ttk.Style(root)
         style.theme_use("clam")
 
-        # name font for clean typography hierarchy
         font = {
-            "title": fonts.Font(family="Sans", size=18, weight="bold"),
-            "clock": fonts.Font(family="Sans", size=16, weight="bold"),
-            "quote": fonts.Font(family="Serif", size=13, slant="italic"),
-            "ui": fonts.Font(family="Sans", size=10, weight="bold"),
+            "title": tkfont.Font(family="Sans", size=18, weight="bold"),
+            "subtitle": tkfont.Font(family="Sans", size=10),
+            "clock": tkfont.Font(family="Sans", size=16, weight="bold"),
+            "quote": tkfont.Font(family="Serif", size=11, slant="italic"),
+            "ui": tkfont.Font(family="Sans", size=10, weight="bold"),
+            "status": tkfont.Font(family="Sans", size=9),
         }
 
-        # frame styles
         style.configure("Main.TFrame", background=COLORS["bg"])
-        style.configure(
-            "Card.TFrame",
-            background=COLORS["card"],
-            borderwidth=1,
-            relief="solid",
-        )
+        style.configure("Card.TFrame", background=COLORS["card"], borderwidth=1, relief="solid")
 
-        # label styles
-        style.configure(
-            "Title.TLabel",
-            background=COLORS["bg"],
-            foreground=COLORS["text"],
-            font=font["title"],
-        )
-
-        style.configure(
-            "Clock.TLabel",
-            background=COLORS["bg"],
-            foreground=COLORS["accent"],
-            font=font["clock"],
-        )
-
-        style.configure(
-            "Quote.TLabel",
-            background=COLORS["card"],
-            foreground=COLORS["text"],
-            font=font["quote"],
-        )
+        style.configure("Title.TLabel", background=COLORS["bg"], foreground=COLORS["text"], font=font["title"])
+        style.configure("Subtitle.TLabel", background=COLORS["bg"], foreground=COLORS["muted"], font=font["subtitle"])
+        style.configure("Clock.TLabel", background=COLORS["bg"], foreground=COLORS["accent"], font=font["clock"])
+        style.configure("Status.TLabel", background=COLORS["bg"], foreground=COLORS["muted"], font=font["status"])
 
         style.configure(
             "CoverPlaceHolder.TLabel",
@@ -80,12 +61,8 @@ class GUI:
             anchor="center",
             justify="center",
         )
-        style.configure(
-            "CoverImage.TLabel",
-            background=COLORS["card"],
-        )
+        style.configure("CoverImage.TLabel", background=COLORS["card"])
 
-        # make a flat modern button style
         style.configure(
             "Accent.TButton",
             background=COLORS["accent"],
@@ -93,28 +70,42 @@ class GUI:
             font=font["ui"],
             borderwidth=0,
             focusthickness=0,
-            padding=(16,10),
+            padding=(14, 8),
         )
         style.map(
             "Accent.TButton",
             background=[("active", COLORS["accent_hover"]), ("pressed", COLORS["accent"])],
         )
-        return font
 
+        style.configure(
+            "Nav.TButton",
+            background=COLORS["card"],
+            foreground=COLORS["text"],
+            font=font["ui"],
+            borderwidth=1,
+            focusthickness=0,
+            padding=(10, 8),
+        )
+        style.map("Nav.TButton", background=[("active", COLORS["border"])])
+
+        style.configure(
+            "Amber.Horizontal.TProgressbar",
+            troughcolor=COLORS["card"],
+            background=COLORS["accent"],
+            borderwidth=0,
+            thickness=4,
+        )
+        return font
 
     @staticmethod
     def load_cover(coverFrame: ttk.Frame, clean_title: str):
-        cover_url = bookData.getBookOLID(clean_title)
-        cover_image = (
-            bookData.fetch_cover_image(cover_url, width=140, height=210)
-            if cover_url
-            else None
-        )
+        w, h = GUI._current_cover_size
+        cover_image = bookData.get_cover_for_title(clean_title, width=w, height=h)
 
         if cover_image:
             cover_label = ttk.Label(coverFrame, image=cover_image, style="CoverImage.TLabel")
         else:
-            cover_label = ttk.Label(coverFrame, text="[No Available Cover]", style="CoverPlaceHolder.TLabel")
+            cover_label = ttk.Label(coverFrame, text="NO COVER\nAVAILABLE", style="CoverPlaceHolder.TLabel")
 
         if GUI._cover_label is not None:
             GUI._cover_label.destroy()
@@ -124,24 +115,42 @@ class GUI:
         cover_label.pack(expand=True, fill=BOTH, padx=6, pady=6)
 
     @staticmethod
-    def refresh_display(db_path: str, mainFrame, bookTitleLabel, quotetext):
-        raw_title, quote = db_helper.fetch_active_book_and_quote(db_path)
-        clean_title = bookData.clean_book_title(raw_title)
+    def refresh_display(db_path: str, widgets: dict):
+        data = db_helper.fetch_highlight_view(db_path, offset=GUI._quote_offset)
+        GUI._quote_offset = data["offset"]
+        GUI._total_quotes = data["total"]
 
-        bookTitleLabel.config(text=clean_title)
+        clean_title = bookData.clean_book_title(data["title"])
+        widgets["title"].config(text=clean_title)
+
+        author_str = data["author"] if data["author"] else ""
+        prog_str = f" • {data['progress']:.0f}% read" if data["progress"] > 0 else ""
+        widgets["subtitle"].config(text=f"{author_str}{prog_str}".strip(" •"))
+        widgets["progress"]["value"] = data["progress"]
+
+        quotetext = widgets["quote"]
         quotetext.config(state="normal")
         quotetext.delete("1.0", END)
-        quotetext.insert("1.0", quote)
+        quotetext.insert("1.0", data["quote"])
         quotetext.config(state="disabled")
 
+        counter = f"{data['offset'] + 1}/{data['total']}" if data["total"] > 0 else "0/0"
+        sync_short = data["last_sync"].replace("T", " ").replace("Z", " UTC") if data["last_sync"] != "Never" else "Never"
+        widgets["status"].config(text=f"Highlight {counter}  •  Synced: {sync_short}")
 
         if clean_title != GUI._last_rendered_title:
             GUI._last_rendered_title = clean_title
-            GUI.load_cover(mainFrame, clean_title)
-
+            GUI.load_cover(widgets["cover_frame"], clean_title)
 
     @staticmethod
-    def open_fileDialog(db_path: str, mainFrame, bookTitleLabel, quoteLabel):
+    def step_highlight(db_path: str, widgets: dict, delta: int):
+        if GUI._total_quotes <= 0:
+            return
+        GUI._quote_offset = (GUI._quote_offset + delta) % GUI._total_quotes
+        GUI.refresh_display(db_path, widgets)
+
+    @staticmethod
+    def open_fileDialog(db_path: str, widgets: dict):
         file_path = filedialog.askopenfilename(
             title="Select Kindle Clippings or KoboReader.sqlite",
             filetypes=[("Reader Files", "*.txt *.sqlite"), ("All files", "*.*")]
@@ -149,10 +158,22 @@ class GUI:
         if not file_path:
             return
 
-        clippings = kindle.parse_kindle_clippings(file_path)
-        db_helper.import_kindle_batch(db_path, clippings)
+        """
+        if file_path.lower().endswith(".sqlite"):
+            added = kobo.ingest_kobo_db(db_path, file_path)
+            logger.info("Imported %d new Kobo highlights", added)
+        else:
+            clippings = kindle.parse_kindle_clippings(file_path)
+            added = db_helper.import_kindle_batch(db_path, clippings)
+            logger.info("Imported %d new Kindle highlights", added)
+        """
 
-        GUI.refresh_display(db_path, mainFrame, bookTitleLabel, quoteLabel)
+        clippings = kindle.parse_kindle_clippings(file_path)
+        added = db_helper.import_kindle_batch(db_path, clippings)
+        logger.info("imported %d new Kindle highlights", added)
+
+        GUI._quote_offset = 0  # Jump to newest highlight after import
+        GUI.refresh_display(db_path, widgets)
 
     @staticmethod
     def update_time(timeLabel):
@@ -160,9 +181,9 @@ class GUI:
         timeLabel.after(1000, lambda: GUI.update_time(timeLabel))
 
     @staticmethod
-    def poll_database(db_path: str, root, mainFrame, bookTitleLabel, quoteLabel):
-        GUI.refresh_display(db_path, mainFrame, bookTitleLabel, quoteLabel)
-        root.after(3000, lambda: GUI.poll_database(db_path, root, mainFrame, bookTitleLabel, quoteLabel))
+    def poll_database(db_path: str, root, widgets: dict):
+        GUI.refresh_display(db_path, widgets)
+        root.after(3000, lambda: GUI.poll_database(db_path, root, widgets))
 
     @staticmethod
     def UI(db_path: str, fullscreen: bool = False):
@@ -170,38 +191,49 @@ class GUI:
         root.title("Spa-Reader")
         root.geometry("800x480")
 
-        # import styling
         font = GUI.setup_styles(root)
 
-        # Fullscreen toggle (F11 to toggle, Escape to exit)
+        # Fullscreen & highlight navigation keyboard shortcuts
         root.attributes("-fullscreen", fullscreen)
         root.bind("<F11>", lambda e: root.attributes("-fullscreen", not root.attributes("-fullscreen")))
         root.bind("<Escape>", lambda e: root.attributes("-fullscreen", False))
 
-        # Responsive grid weights for auto-scaling
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
 
         mainFrame = ttk.Frame(root, padding=24, style="Main.TFrame")
         mainFrame.grid(column=0, row=0, sticky=(N, W, E, S))
         mainFrame.columnconfigure(1, weight=1)
-        mainFrame.rowconfigure(1, weight=1)
+        mainFrame.rowconfigure(2, weight=1)
 
-        # left column style cover card
-        coverFrame = ttk.Frame(mainFrame, style="Card.TFrame", width=164, height=240)
-        coverFrame.grid(column=0, row=0, rowspan=3, padx=(0, 24), sticky=(N, S, W))
-        coverFrame.grid_propagate(False)
+        # Left column: Cover card
+        coverFrame = ttk.Frame(mainFrame, style="Card.TFrame", width=152, height=222)
+        coverFrame.grid(column=0, row=0, rowspan=4, padx=(0, 24), sticky=(N, S, W))
+        coverFrame.pack_propagate(False)
 
-        # header row book title(on the left) and the amber clock (on the right)
-        bookTitleLabel = ttk.Label(mainFrame, text="loading", style="Title.TLabel")
-        bookTitleLabel.grid(column=1, row=0, sticky=(W, N), pady=(0, 8))
+        # Header row: Title + Clock
+        bookTitleLabel = ttk.Label(mainFrame, text="Loading...", style="Title.TLabel")
+        bookTitleLabel.grid(column=1, row=0, sticky=(W, N))
 
         timeLabel = ttk.Label(mainFrame, text=datetime.now().strftime("%H:%M"), style="Clock.TLabel")
         timeLabel.grid(column=2, row=0, sticky=(E, N), padx=(16, 0))
 
-        # middle row elevated quote card
-        quoteCard = ttk.Frame(mainFrame, padding=18, style="Card.TFrame")
-        quoteCard.grid(column=1, row=1, columnspan=2, pady=12, sticky=(N, W, E, S))
+        # Subtitle + Progress bar row
+        metaFrame = ttk.Frame(mainFrame, style="Main.TFrame")
+        metaFrame.grid(column=1, row=1, columnspan=2, sticky=(W, E), pady=(2, 6))
+        metaFrame.columnconfigure(0, weight=1)
+
+        subtitleLabel = ttk.Label(metaFrame, text="", style="Subtitle.TLabel")
+        subtitleLabel.grid(column=0, row=0, sticky=W)
+
+        progressBar = ttk.Progressbar(
+            metaFrame, style="Amber.Horizontal.TProgressbar", mode="determinate", maximum=100
+        )
+        progressBar.grid(column=0, row=1, sticky=(W, E), pady=(4, 0))
+
+        # Middle row: Scrollable Quote Card
+        quoteCard = ttk.Frame(mainFrame, padding=16, style="Card.TFrame")
+        quoteCard.grid(column=1, row=2, columnspan=2, pady=8, sticky=(N, W, E, S))
         quoteCard.columnconfigure(0, weight=1)
         quoteCard.rowconfigure(0, weight=1)
 
@@ -217,51 +249,75 @@ class GUI:
             state="disabled",
             cursor="arrow",
         )
-        quotetext.grid(column=0, row=0, sticky=(N,W,E,S))
+        quotetext.grid(column=0, row=0, sticky=(N, W, E, S))
 
-        # bottom row (styled import button)
-        file_btn = ttk.Button(
-            mainFrame,
-            text="Import My Clippings",
-            style="Accent.TButton",
-            cursor="hand2",
-            command=lambda: GUI.open_fileDialog(db_path, coverFrame, bookTitleLabel, quotetext),
+        # Bottom row: Controls (left) + Sync Status Footer (right)
+        controlsFrame = ttk.Frame(mainFrame, style="Main.TFrame")
+        controlsFrame.grid(column=1, row=3, sticky=(W, S), pady=(6, 0))
+
+        statusLabel = ttk.Label(mainFrame, text="", style="Status.TLabel")
+        statusLabel.grid(column=2, row=3, sticky=(E, S), pady=(6, 4))
+
+        widgets = {
+            "cover_frame": coverFrame,
+            "title": bookTitleLabel,
+            "subtitle": subtitleLabel,
+            "progress": progressBar,
+            "quote": quotetext,
+            "status": statusLabel,
+        }
+
+        prev_btn = ttk.Button(
+            controlsFrame, text="<", style="Nav.TButton", cursor="hand2",
+            command=lambda: GUI.step_highlight(db_path, widgets, +1),
         )
-        file_btn.grid(column=1, row=2, sticky=(W,S), pady=(8, 0))
+        prev_btn.pack(side=LEFT, padx=(0, 6))
 
-        # proportional multi-font scaling on window resize
-        last_cover_w = [140]
+        next_btn = ttk.Button(
+            controlsFrame, text=">", style="Nav.TButton", cursor="hand2",
+            command=lambda: GUI.step_highlight(db_path, widgets, -1),
+        )
+        next_btn.pack(side=LEFT, padx=(0, 12))
 
+        file_btn = ttk.Button(
+            controlsFrame, text="Import Kindle / Kobo", style="Accent.TButton", cursor="hand2",
+            command=lambda: GUI.open_fileDialog(db_path, widgets),
+        )
+        file_btn.pack(side=LEFT)
+
+        root.bind("<Left>", lambda e: GUI.step_highlight(db_path, widgets, +1))
+        root.bind("<Right>", lambda e: GUI.step_highlight(db_path, widgets, -1))
+
+        # Proportional multi-font & cover scaling on window resize
         def on_resize(event):
             if event.widget is root:
                 scale = event.width / 800.0
 
-                # Keep title & clock big, keep quote text smaller and capped at 14pt
                 font["title"].configure(size=max(12, min(26, int(18 * scale))))
+                font["subtitle"].configure(size=max(9, min(14, int(10 * scale))))
                 font["clock"].configure(size=max(12, min(24, int(16 * scale))))
-                font["quote"].configure(size=max(9, min(14, int(10 * scale))))
-                font["ui"].configure(size=max(9, min(15, int(10 * scale))))
+                font["quote"].configure(size=max(9, min(14, int(11 * scale))))
+                font["ui"].configure(size=max(9, min(14, int(10 * scale))))
+                font["status"].configure(size=max(8, min(12, int(9 * scale))))
 
-                # Resize the cover card and image proportionally (2:3 book ratio)
                 new_w = max(120, min(280, int(event.width * 0.18)))
                 new_h = int(new_w * 1.5)
                 coverFrame.config(width=new_w + 12, height=new_h + 12)
 
                 if (
                     bookData.last_raw_image is not None
-                    and  GUI._cover_label is not None
-                    and abs(new_w - last_cover_w[0]) >= 4
+                    and GUI._cover_label is not None
+                    and abs(new_w - GUI._current_cover_size[0]) >= 4
                 ):
-                    last_cover_w[0] = new_w
+                    GUI._current_cover_size = (new_w, new_h)
                     resized = bookData.last_raw_image.resize((new_w, new_h), Image.Resampling.LANCZOS)
                     GUI._cover_image = ImageTk.PhotoImage(resized)
                     GUI._cover_label.config(image=GUI._cover_image)
 
-
         root.bind("<Configure>", on_resize)
 
-        GUI.refresh_display(db_path, coverFrame, bookTitleLabel, quotetext)
+        GUI.refresh_display(db_path, widgets)
         GUI.update_time(timeLabel)
-        GUI.poll_database(db_path, root, coverFrame, bookTitleLabel, quotetext)
+        GUI.poll_database(db_path, root, widgets)
 
         root.mainloop()

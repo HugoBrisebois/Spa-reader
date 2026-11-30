@@ -109,39 +109,76 @@ class db_helper:
             conn.close()
 
     @staticmethod
-    def fetch_active_book_and_quote(db: str) -> tuple[str, str]:
-        # finds the most recent quote and then returns the book and the quote
+    def fetch_highlight_view(db: str, offset: int = 0) -> dict:
+        """
+        Returns a dictionary with title, author, progress, quote, index, total, and last_sync
+        for the highlight at `offset` (0 = newest).
+        """
         conn = db_helper.get_connection(db)
-
         try:
             cursor = conn.cursor()
-            cursor.execute("""
-                SELECT
-                b.title AS book_title,
-                c.content AS quote_content
-                FROM clipping c
-                JOIN book b ON c.book_id = b.id
-                WHERE c.clip_type = 'highlight' AND c.content != ''
-                ORDER BY c.id DESC
-                LIMIT 1;                
-            """)        
-            row = cursor.fetchone()
-            if row:
-                return row["book_title"], f'"{row["quote_content"]}"'
 
-            # fallback if a book exists with no highlights yet
-            cursor.execute("SELECT title FROM book ORDER BY updated_at DESC, id DESC LIMIT 1;")
-            book_row = cursor.fetchone()
+            total_row = cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM clipping WHERE clip_type = 'highlight' AND content != '';"
+            ).fetchone()
+            total = total_row["cnt"] if total_row else 0
+
+            sync_row = cursor.execute(
+                "SELECT value FROM app_state WHERE key = 'last_sync_at';"
+            ).fetchone()
+            last_sync = sync_row["value"] if sync_row and sync_row["value"] else "Never"
+
+            if total > 0:
+                safe_offset = max(0, min(offset, total - 1))
+                row = cursor.execute("""
+                    SELECT
+                        b.title AS book_title,
+                        b.author AS author,
+                        b.progress_percent AS progress,
+                        c.content AS quote_content
+                    FROM clipping c
+                    JOIN book b ON c.book_id = b.id
+                    WHERE c.clip_type = 'highlight' AND c.content != ''
+                    ORDER BY c.id DESC
+                    LIMIT 1 OFFSET ?;
+                """, (safe_offset,)).fetchone()
+
+                if row:
+                    return {
+                        "title": row["book_title"],
+                        "author": row["author"],
+                        "progress": float(row["progress"] or 0.0),
+                        "quote": f'"{row["quote_content"]}"',
+                        "offset": safe_offset,
+                        "total": total,
+                        "last_sync": last_sync,
+                    }
+
+            book_row = cursor.execute(
+                "SELECT title, author, progress_percent FROM book ORDER BY updated_at DESC, id DESC LIMIT 1;"
+            ).fetchone()
             if book_row:
-                return book_row["title"], 'no highlights yet for this book'
+                return {
+                    "title": book_row["title"],
+                    "author": book_row["author"],
+                    "progress": float(book_row["progress_percent"] or 0.0),
+                    "quote": "No highlights yet for this book.",
+                    "offset": 0,
+                    "total": 0,
+                    "last_sync": last_sync,
+                }
 
-            return "no book yet", "import clippings to begin"
-
+            return {
+                "title": "No books yet",
+                "author": "",
+                "progress": 0.0,
+                "quote": "Import Kindle clippings or sync Kobo to begin.",
+                "offset": 0,
+                "total": 0,
+                "last_sync": last_sync,
+            }
         finally:
             conn.close()
-
-            
-
 
     @staticmethod
     def upsert_book(cursor: sqlite3.Cursor, raw_book_title: str, progress: float = 0.0) -> int:
