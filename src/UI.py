@@ -37,12 +37,12 @@ class GUI:
         style.theme_use("clam")
 
         font = {
-            "title": tkfont.Font(family="Sans", size=18, weight="bold"),
-            "subtitle": tkfont.Font(family="Sans", size=10),
-            "clock": tkfont.Font(family="Sans", size=16, weight="bold"),
-            "quote": tkfont.Font(family="Serif", size=11, slant="italic"),
-            "ui": tkfont.Font(family="Sans", size=10, weight="bold"),
-            "status": tkfont.Font(family="Sans", size=9),
+            "title": tkfont.Font(family="Sans", size=12, weight="bold"),
+            "subtitle": tkfont.Font(family="Sans", size=8),
+            "clock": tkfont.Font(family="Sans", size=12, weight="bold"),
+            "quote": tkfont.Font(family="Serif", size=9, slant="italic"),
+            "ui": tkfont.Font(family="Sans", size=8, weight="bold"),
+            "status": tkfont.Font(family="Sans", size=7),
         }
 
         style.configure("Main.TFrame", background=COLORS["bg"])
@@ -133,6 +133,8 @@ class GUI:
         quotetext.delete("1.0", END)
         quotetext.insert("1.0", data["quote"])
         quotetext.config(state="disabled")
+        quotetext.bind("<ButtonPress-1>", lambda e: quotetext.scan_mark(e.x, e.y))
+        quotetext.bind("<B1-Motion>", lambda e: quotetext.scan_dragto(e.x, e.y, gain=1))
 
         counter = f"{data['offset'] + 1}/{data['total']}" if data["total"] > 0 else "0/0"
         sync_short = data["last_sync"].replace("T", " ").replace("Z", " UTC") if data["last_sync"] != "Never" else "Never"
@@ -201,7 +203,7 @@ class GUI:
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
 
-        mainFrame = ttk.Frame(root, padding=24, style="Main.TFrame")
+        mainFrame = ttk.Frame(root, padding=16, style="Main.TFrame")
         mainFrame.grid(column=0, row=0, sticky=(N, W, E, S))
         mainFrame.columnconfigure(1, weight=1)
         mainFrame.rowconfigure(2, weight=1)
@@ -212,11 +214,17 @@ class GUI:
         coverFrame.pack_propagate(False)
 
         # Header row: Title + Clock
-        bookTitleLabel = ttk.Label(mainFrame, text="Loading...", style="Title.TLabel")
+        bookTitleLabel = ttk.Label(
+            mainFrame, 
+            text="Loading...",
+            style="Title.TLabel",
+            wraplength=480,
+            justify=LEFT,
+        )
         bookTitleLabel.grid(column=1, row=0, sticky=(W, N))
 
         timeLabel = ttk.Label(mainFrame, text=datetime.now().strftime("%H:%M"), style="Clock.TLabel")
-        timeLabel.grid(column=2, row=0, sticky=(E, N), padx=(16, 0))
+        timeLabel.grid(column=2, row=0, sticky=(E, N), padx=(12, 0))
 
         # Subtitle + Progress bar row
         metaFrame = ttk.Frame(mainFrame, style="Main.TFrame")
@@ -252,6 +260,10 @@ class GUI:
         quotetext.grid(column=0, row=0, sticky=(N, W, E, S))
 
         # Bottom row: Controls (left) + Sync Status Footer (right)
+        bottomFrame = ttk.Frame(mainFrame, style="Main.TFrame")
+        bottomFrame.grid(column=1, row=3, columnspan=2, sticky=(W, E, S), pady=(6, 0))
+        bottomFrame.columnconfigure(1, weight=1)
+
         controlsFrame = ttk.Frame(mainFrame, style="Main.TFrame")
         controlsFrame.grid(column=1, row=3, sticky=(W, S), pady=(6, 0))
 
@@ -293,16 +305,19 @@ class GUI:
             if event.widget is root:
                 scale = event.width / 800.0
 
-                font["title"].configure(size=max(12, min(26, int(18 * scale))))
-                font["subtitle"].configure(size=max(9, min(14, int(10 * scale))))
-                font["clock"].configure(size=max(12, min(24, int(16 * scale))))
-                font["quote"].configure(size=max(9, min(14, int(11 * scale))))
-                font["ui"].configure(size=max(9, min(14, int(10 * scale))))
-                font["status"].configure(size=max(8, min(12, int(9 * scale))))
+                font["title"].configure(size=max(10, min(18, int(12 * scale))))
+                font["subtitle"].configure(size=max(8, min(12, int(8 * scale))))
+                font["clock"].configure(size=max(10, min(18, int(12 * scale))))
+                font["quote"].configure(size=max(8, min(12, int(9 * scale))))
+                font["ui"].configure(size=max(8, min(12, int(9 * scale))))
+                font["status"].configure(size=max(7, min(10, int(8 * scale))))
 
-                new_w = max(120, min(280, int(event.width * 0.18)))
+                new_w = max(110, min(240, int(event.width * 0.16)))
                 new_h = int(new_w * 1.5)
-                coverFrame.config(width=new_w + 12, height=new_h + 12)
+                coverFrame.config(width=new_w + 10, height=new_h + 10)
+
+                available_title_w = event.width - (new_w + 140)
+                bookTitleLabel.config(wraplength=max(180, available_title_w))
 
                 if (
                     bookData.last_raw_image is not None
