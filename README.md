@@ -15,12 +15,12 @@ i wanted to build this project so that i could track what i was reading and make
 
 ## future features
 
-- [ x ] auto handle Kindle My Clippings.txt for parsing
-- [ x ] auto scaling of the app
+- [x] auto handle Kindle My Clippings.txt for parsing
+- [x] auto scaling of the app
 - [ ] kobo database injestion
-- [ x ] add fullscreen
-- [ x ] make it so that it can be hosted in docker or run directly on device
-- [ x ] make the program make the database file
+- [x] add fullscreen
+- [x] make it so that it can be hosted in docker or run directly on device
+- [x] make the program make the database file
 
 ## how to run
 
