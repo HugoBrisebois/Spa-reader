@@ -37,19 +37,45 @@ after downloading, move the file to the place you want to run it from,the rest i
 
 ## to build it yourself (if you want to give your own spin to it)
 
-###### clone the git repo
+##### make sure these dependencies are installed (normally are but never know)
+
+###### debian based
+
+`sudo apt update && sudo apt upgrade -y`
+`sudo apt install python3 git curl -y`
+now the dependencies to make this project take its first steps is ready
+
+##### Red hat based (fedora, etc.)
+
+`sudo dnf upgrade -y`
+`sudo dnf install python3 git curl -y`
+
+##### Arch based Distros
+
+`sudo pacman -Syu`
+`sudo pacman -S python3 git curl -y`
+
+##### clone the git repo
 
 `git clone https://github.com/HugoBrisebois/Spa-reader.git && cd Spa-reader`
 
-##### make sure the requirements for this project are met:
+#### make sure the requirements for this project are met:
 
 depending on your distro(linux) as this is meant to run on linux
-the commands for debian/ubuntu/raspbian(raspberry pi os)
-`sudo apt install python3-requests python3-nuitka python3-pillow`
 
-as this is the most videly used i will only provide this to build
+##### debian/ubuntu/raspbian(raspberry pi os)
 
-##### then to build rigth now at this moment the command is:
+`sudo apt install python3 python3-requests python3-nuitka python3-pillow -y`
+
+##### Fedora/Red hat linux
+
+`sudo dnf install python3-requests python3-nuitka python3-pillow -y`
+
+###### Arch based Distros
+
+`sudo pacman -S python3-requests python3-nuitka python3-pillow -y`
+
+#### then to build right now at this moment the command is:
 
 ```bash
     python3 -m nuitka \
