@@ -3,9 +3,58 @@ import datetime
 import re 
 import json
 import hashlib
+import os
+from pathlib import Path
 
 
 class db_helper:
+
+    @staticmethod
+    def get_database_path() -> str:
+        data_home = os.environ.get("XDG_DATA_HOME")
+        base_dir = (
+            Path(data_home)
+            if data_home and Path(data_home).is_absolute()
+            else Path.home() / ".local" / "share"
+        )
+        app_dir = base_dir / "spa-reader"
+        app_dir.mkdir(parents=True, exist_ok=True)
+
+        database_path = app_dir / "books.db"
+        if not database_path.exists():
+            db_helper._migrate_legacy_database(database_path)
+
+        return str(database_path)
+
+    @staticmethod
+    def _migrate_legacy_database(database_path: Path) -> None:
+        expected_tables = {"book", "clipping", "reading_event", "app_state"}
+        candidates = (
+            Path.cwd() / "books.db",
+            Path(__file__).resolve().with_name("books.db"),
+        )
+
+        for candidate in candidates:
+            if not candidate.is_file() or candidate.resolve() == database_path.resolve():
+                continue
+
+            source = sqlite3.connect(candidate)
+            try:
+                tables = {
+                    row[0]
+                    for row in source.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if expected_tables.issubset(tables):
+                    destination = sqlite3.connect(database_path)
+                    try:
+                        source.backup(destination)
+                    finally:
+                        destination.close()
+                    return
+            finally:
+                source.close()
 
     @staticmethod
     def get_connection(db: str) -> sqlite3.Connection:
