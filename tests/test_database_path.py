@@ -41,10 +41,30 @@ class DatabasePathTests(unittest.TestCase):
                 with patch.dict(os.environ, {"XDG_DATA_HOME": str(data_home)}):
                     migrated_path = db_helper.get_database_path()
 
-            self.assertEqual(
-                db_helper.fetch_bookTitle(migrated_path),
-                "Legacy title",
-            )
+            view = db_helper.fetch_highlight_view(migrated_path)
+            self.assertEqual(view["title"], "Legacy title")
+
+    def test_migrates_database_from_previous_data_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            legacy_path = root / "data" / "books.db"
+            legacy_path.parent.mkdir()
+            data_home = root / "xdg"
+
+            with patch("sqlite.Path.cwd", return_value=root):
+                db_helper.create_tables(str(legacy_path))
+                with closing(sqlite3.connect(legacy_path)) as connection:
+                    with connection:
+                        connection.execute(
+                            "INSERT INTO book (title, normalized_key) VALUES (?, ?)",
+                            ("Previous default", "previous default|unknown"),
+                        )
+
+                with patch.dict(os.environ, {"XDG_DATA_HOME": str(data_home)}):
+                    migrated_path = db_helper.get_database_path()
+
+            view = db_helper.fetch_highlight_view(migrated_path)
+            self.assertEqual(view["title"], "Previous default")
 
 
 if __name__ == "__main__":

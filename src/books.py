@@ -1,9 +1,19 @@
-import requests
-import re
-from PIL import Image, ImageTk
 import io
+import hashlib
+import logging
+import re
+from pathlib import Path
+import requests
+from PIL import Image, ImageTk
+from sqlite import db_helper
+
+logger = logging.getLogger(__name__)
 
 class bookData:
+    last_raw_image = None
+    USER_AGENT = "Spa reader()"
+    CACHE_DIR = db_helper.get_data_dir() / "covers"
+
     @staticmethod
     def clean_book_title(raw_filename: str) -> str:
         # remove file extensions if present (e.g., .epub, .pdf)
@@ -26,62 +36,84 @@ class bookData:
         return ' '.join(title.split()).strip()
 
     @staticmethod
-    def getBookOLID(book_title: str):
-        base_url_title = "https://openlibrary.org/"
+    def _get_cache_path(book_title: str) -> Path:
+        bookData.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        slug = hashlib.sha256(book_title.lower().encode("utf-8")).hexdigest()[:16]
+        return bookData.CACHE_DIR / f"{slug}.jpg"
 
-        # making sure the openlibrary api request goes through properly
+    @staticmethod
+    def getBookOLID(book_title: str) -> str | None:
+        base_url = "https://openlibrary.org"
         headers = {
-            "User-Agent": "SpaReader ()"
-        }
+            "User-Agent": bookData.USER_AGENT
+      }
 
         try:
-            book = bookData.clean_book_title(book_title)
-            r = requests.get(f"{base_url_title}search.json?q='{book}'", headers=headers, timeout=10)
+            # Query Open Library with our cleaned title
+            r = requests.get(f"{base_url}/search.json?q={book_title}", headers=headers, timeout=10)
 
             if r.status_code == 200:
-                print("success")
                 data = r.json()
-
                 docs = data.get("docs", [])
-                if docs:
-                    firstbook = docs[0]
 
-                    # open library provides 'cover_i' (Cover ID) if available
-                    cover_id = firstbook.get("cover_i")
+                if docs:
+                    first_book = docs[0]
+
+                    # Open Library provides a 'cover_i' (Cover ID) if available
+                    cover_id = first_book.get("cover_i")
+
                     if cover_id:
-                        # return the direct image URL (sizes can be 'S' 'M' 'L')
+                        # Return the direct image URL (sizes can be 'S', 'M', 'L')
                         return f"https://covers.openlibrary.org/b/id/{cover_id}-L.jpg"
 
                     # Fallback: check for ISBN if cover_i is missing
-                    isbns = firstbook.get("isbn", [])
+                    isbns = first_book.get("isbn", [])
                     if isbns:
                         return f"https://covers.openlibrary.org/b/isbn/{isbns[0]}-L.jpg"
-                
-            print("No books found in query")
+
+            print("No cover found for this title.")
             return None
 
-        except requests.RequestException as e:
-            print(f"Network or connection error: {e}")
+        except requests.exceptions.RequestException as e:
+            print(f"Network error fetching cover: {e}")
             return None
 
     @staticmethod
-    def fetch_cover_image(url: str, width: int = 120, height: int = 180):
-        # downloads an image from a URL and returns a Tkinter PhotoImage
-        try: 
-            headers = {"User-Agent": "SpaReader ()"}
-            response = requests.get(url, headers=headers, timeout=10)
-            
-            if response.status_code == 200:
-                # read bytes into a stream and open with Pillow
-                image_stream = io.BytesIO(response.content)
-                pil_image = Image.open(image_stream)
+    def get_cover_for_title(book_title: str, width: int = 14, height: int = 210):
+        # loads cover art from local disk cache first, falling back to Openlibrary
+        if not book_title or book_title.strip().lower() in {"no book yet", "no books yet"}:
+            bookData.last_raw_image = None
+            return None
 
-                # resize the cover to fit neatly inside the UI
-                pil_image = pil_image.resize((width, height), Image.Resampling.LANCZOS)
+        cache_path = bookData._get_cache_path(book_title)
 
-                # convert to a tkinter compatible image
-                return ImageTk.PhotoImage(pil_image)
-        except Exception as e:
-            print(f"Failed to load cover image: {e}")
+        # try local disk cache first
+        if cache_path.is_file():
+            try:
+                pil_image = Image.open(cache_path).convert("RGB")
+                bookData.last_raw_image = pil_image.copy()
+                resized = pil_image = pil_image.copy()
+                return ImageTk.PhotoImage(resized)
+            except Exception as e:
+                logger.warning("Corrupt cached cover at %s, re-downloading: %s", cache_path, e)
 
-        return None
+
+            # download from open library and save to disk cache
+            url = bookData.getBookOLID(book_title)
+            if not url:
+                bookData.last_raw_image = None
+                return None
+
+            try:
+                 response = requests.get(url, headers={"USER-AGENT": bookData.USER_AGENT}, timeout= 10)
+                 if response.status_code == 200:
+                     pil_image = Image.open(io.BytesIO(response.content)).convert("RGB")
+                     pil_image.save(cache_path, format="JPEG", quality=90)
+                     bookData.last_raw_image = pil_image.copy()
+                     resized = pil_image.resize((width, height), Image.Resampling.LANCZOS)
+                     return ImageTk.PhotoImage(resized)
+            except Exception as e:
+                logger.warning("Failed to download cover image: %s", e)
+
+            bookData.last_raw_image = None
+            return None
